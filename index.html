@@ -1132,7 +1132,7 @@
                 <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-casino-gold/25">
                     <div>
                         <h2 class="font-serif font-bold text-xl sm:text-2xl text-casino-ivory">Зал Славы • Таблица Лидеров</h2>
-                        <p class="text-xs text-emerald-200/80">Рейтинг самых богатых игроков по общему капиталу (Баланс + Сейф)</p>
+                        <p class="text-xs text-emerald-200/80">Рейтинг самых богатых игроков (Баланс + Сейф) • 🔒 1 устройство = 1 место</p>
                     </div>
                     <div class="flex items-center gap-2">
                         <span id="lb-sync-status" class="px-3 py-1.5 rounded-xl bg-black/50 border border-casino-gold/35 text-xs font-semibold text-casino-goldLight">
@@ -1208,7 +1208,10 @@ drop policy if exists "Public insert leaderboard" on public.leaderboard;
 create policy "Public insert leaderboard" on public.leaderboard for insert with check (true);
 
 drop policy if exists "Public update leaderboard" on public.leaderboard;
-create policy "Public update leaderboard" on public.leaderboard for update using (true);</pre>
+create policy "Public update leaderboard" on public.leaderboard for update using (true);
+
+drop policy if exists "Public delete leaderboard" on public.leaderboard;
+create policy "Public delete leaderboard" on public.leaderboard for delete using (true);</pre>
             </div>
 
             <!-- Пьедестал Топ-3 -->
@@ -1816,20 +1819,82 @@ create policy "Public update leaderboard" on public.leaderboard for update using
 
         const LB_AVATARS = ['👑', '🎩', '💎', '🦁', '♠️', '🥂', '🐺', '⚜️'];
 
-        function generatePlayerId() {
-            if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-                return 'rm_' + crypto.randomUUID();
+        // Детерминированный 128-битный хэш для привязки 1 устройства к 1 месту в рейтинге
+        function hashString128(str) {
+            let h1 = 0xdeadbeef, h2 = 0x41c6ce57, h3 = 0x9e3779b9, h4 = 0x85ebca6b;
+            for (let i = 0; i < str.length; i++) {
+                const ch = str.charCodeAt(i);
+                h1 = Math.imul(h1 ^ ch, 2654435761);
+                h2 = Math.imul(h2 ^ ch, 1597334677);
+                h3 = Math.imul(h3 ^ ch, 2246822507);
+                h4 = Math.imul(h4 ^ ch, 3266489909);
             }
-            return 'rm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+            h1 ^= Math.imul(h2 ^ (h1 >>> 16), 2246822507);
+            h2 ^= Math.imul(h3 ^ (h2 >>> 13), 3266489909);
+            h3 ^= Math.imul(h4 ^ (h3 >>> 16), 2654435761);
+            h4 ^= Math.imul(h1 ^ (h4 >>> 13), 1597334677);
+            return [h1, h2, h3, h4].map(n => (n >>> 0).toString(16).padStart(8, '0')).join('');
         }
+
+        // Постоянный идентификатор устройства (сохраняется при перезагрузке, очистке кэша и в инкогнито)
+        function computeHardwareDeviceId() {
+            const parts = [];
+            try {
+                parts.push(navigator.platform || '');
+                parts.push(navigator.userAgent || '');
+                parts.push(navigator.language || '');
+                parts.push(Array.isArray(navigator.languages) ? navigator.languages.join(',') : '');
+                parts.push(String(navigator.hardwareConcurrency || 0));
+                parts.push(String(navigator.deviceMemory || 0));
+                parts.push(String(navigator.maxTouchPoints || 0));
+                parts.push(`${screen.width}x${screen.height}x${screen.colorDepth}x${window.devicePixelRatio || 1}`);
+                parts.push(Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+            } catch (e) {}
+
+            try {
+                const glCanvas = document.createElement('canvas');
+                glCanvas.width = 64;
+                glCanvas.height = 32;
+                const gl = glCanvas.getContext('webgl') || glCanvas.getContext('experimental-webgl');
+                if (gl) {
+                    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+                    if (dbg) {
+                        parts.push(String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || ''));
+                        parts.push(String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || ''));
+                    }
+                    parts.push(String(gl.getParameter(gl.RENDERER) || ''));
+                }
+            } catch (e) {}
+
+            try {
+                const c2 = document.createElement('canvas');
+                c2.width = 200;
+                c2.height = 36;
+                const ctx = c2.getContext('2d');
+                if (ctx) {
+                    ctx.textBaseline = 'top';
+                    ctx.font = '14px Arial, sans-serif';
+                    ctx.fillStyle = '#c9a24b';
+                    ctx.fillRect(4, 4, 90, 20);
+                    ctx.fillStyle = '#0d3b26';
+                    ctx.fillText('ROYAL_MONTE_HW_ID_777', 8, 8);
+                    parts.push(c2.toDataURL());
+                }
+            } catch (e) {}
+
+            return 'dev_' + hashString128(parts.join('||'));
+        }
+
+        const DEVICE_PLAYER_ID = computeHardwareDeviceId();
 
         const state = {
             balance: 5000,
             activeTab: 'slots',
             profile: {
-                playerId: generatePlayerId(),
-                nickname: 'Игрок #' + Math.floor(1000 + Math.random() * 9000),
-                avatar: '👑'
+                playerId: DEVICE_PLAYER_ID,
+                nickname: 'Игрок #' + parseInt(DEVICE_PLAYER_ID.slice(4, 8), 16) % 9000 + 1000,
+                avatar: '👑',
+                retiredIds: []
             },
             leaderboard: {
                 rows: [],
@@ -1922,6 +1987,7 @@ create policy "Public update leaderboard" on public.leaderboard for update using
 
         function saveProgress() {
             try {
+                state.profile.playerId = DEVICE_PLAYER_ID;
                 const payload = JSON.stringify({
                     balance: Math.max(0, Math.round(state.balance)),
                     profile: state.profile,
@@ -1948,6 +2014,7 @@ create policy "Public update leaderboard" on public.leaderboard for update using
             if (!raw) {
                 try { raw = window.sessionStorage.getItem(STORAGE_KEY); } catch (e) {}
             }
+            state.profile.playerId = DEVICE_PLAYER_ID;
             if (!raw) return;
             try {
                 const parsed = JSON.parse(raw);
@@ -1955,8 +2022,16 @@ create policy "Public update leaderboard" on public.leaderboard for update using
                     state.balance = Math.round(parsed.balance);
                 }
                 if (parsed && parsed.profile && typeof parsed.profile === 'object') {
-                    if (typeof parsed.profile.playerId === 'string' && parsed.profile.playerId.trim()) {
-                        state.profile.playerId = parsed.profile.playerId.trim();
+                    // Если ранее на этом устройстве создавался случайный rm_ ID — запоминаем его для очистки дубля
+                    if (typeof parsed.profile.playerId === 'string' && parsed.profile.playerId.startsWith('rm_')) {
+                        state.profile.retiredIds.push(parsed.profile.playerId);
+                    }
+                    if (Array.isArray(parsed.profile.retiredIds)) {
+                        parsed.profile.retiredIds.forEach(id => {
+                            if (typeof id === 'string' && id.startsWith('rm_') && !state.profile.retiredIds.includes(id)) {
+                                state.profile.retiredIds.push(id);
+                            }
+                        });
                     }
                     if (typeof parsed.profile.nickname === 'string' && parsed.profile.nickname.trim()) {
                         state.profile.nickname = parsed.profile.nickname.trim().slice(0, 22);
@@ -6034,11 +6109,23 @@ create policy "Public update leaderboard" on public.leaderboard for update using
         }
 
         async function upsertMyLeaderboardRecord(force = false) {
+            state.profile.playerId = DEVICE_PLAYER_ID;
             const cash = Math.max(0, Math.round(state.balance));
             const vaultVal = Math.max(0, Math.round(getVaultTotalValue()));
             const netWorth = cash + vaultVal;
             const nick = (state.profile.nickname || 'Игрок').trim().slice(0, 22) || 'Игрок';
             const av = state.profile.avatar || '👑';
+
+            // Автоматически удаляем старые дубликаты rm_ с этого устройства, если они оставались ранее
+            if (state.profile.retiredIds && state.profile.retiredIds.length > 0) {
+                const toClean = [...state.profile.retiredIds];
+                state.profile.retiredIds = [];
+                saveProgress();
+                const inList = toClean.map(id => `"${id.replace(/"/g, '')}"`).join(',');
+                supabaseFetchWithKeyFallback(`${SUPABASE_CONFIG.table}?player_id=in.(${encodeURIComponent(inList)})`, {
+                    method: 'DELETE'
+                }).catch(() => {});
+            }
 
             const sig = `${state.profile.playerId}|${nick}|${av}|${cash}|${vaultVal}`;
             if (!force && sig === state.leaderboard.lastSyncSignature) return { ok: true };
