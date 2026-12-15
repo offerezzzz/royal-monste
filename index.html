@@ -296,8 +296,18 @@
                 </div>
             </div>
 
-            <!-- Баланс, сейф и звук (без кнопок выдачи денег и подкрутки) -->
-            <div class="flex items-center gap-2 sm:gap-3">
+            <!-- Онлайн, баланс, сейф и звук (без кнопок выдачи денег и подкрутки) -->
+            <div class="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+                <!-- Живой счётчик онлайна -->
+                <button id="btn-header-online" type="button" title="Игроки в сети прямо сейчас (1 устройство = 1 место)" class="px-3 py-2 rounded-xl bg-[#131a21] hover:bg-[#19222b] border border-emerald-500/35 flex items-center gap-2 text-xs font-semibold transition">
+                    <span class="relative flex h-2.5 w-2.5 shrink-0">
+                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                        <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400"></span>
+                    </span>
+                    <span class="text-stone-300 hidden md:inline">Онлайн:</span>
+                    <span id="header-online-count" class="font-extrabold text-emerald-300">1</span>
+                </button>
+
                 <!-- Баланс -->
                 <div class="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#151b23] border border-casino-gold/40 shadow-inner">
                     <div class="w-7 h-7 rounded-lg bg-casino-gold/15 border border-casino-gold/35 flex items-center justify-center text-casino-goldLight font-bold text-sm">₽</div>
@@ -1134,7 +1144,11 @@
                         <h2 class="font-serif font-bold text-xl sm:text-2xl text-casino-ivory">Зал Славы • Таблица Лидеров</h2>
                         <p class="text-xs text-emerald-200/80">Рейтинг самых богатых игроков (Баланс + Сейф) • 🔒 1 устройство = 1 место</p>
                     </div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="px-3 py-1.5 rounded-xl bg-black/50 border border-emerald-500/40 text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                            <span>В сети сейчас: <b id="lb-online-count">1</b></span>
+                        </span>
                         <span id="lb-sync-status" class="px-3 py-1.5 rounded-xl bg-black/50 border border-casino-gold/35 text-xs font-semibold text-casino-goldLight">
                             ⏳ Подключение...
                         </span>
@@ -1802,11 +1816,11 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
         })();
 
         // =========================================================================
-        // 3. ГЛОБАЛЬНОЕ СОСТОЯНИЕ И СОХРАНЕНИЕ ПРОГРЕССА
+        // 3. ГЛОБАЛЬНОЕ СОСТОЯНИЕ, ОНЛАЙН-СЧЁТЧИК И СОХРАНЕНИЕ ПРОГРЕССА
         // =========================================================================
         const STORAGE_KEY = 'royal_monte_casino_save_v1';
 
-        // Подключение к Supabase Data API для онлайн-таблицы лидеров
+        // Подключение к Supabase Data API для таблицы лидеров и живого счётчика онлайна
         const SUPABASE_CONFIG = {
             restUrl: 'https://swisxbyernpcacasdjgh.supabase.co/rest/v1',
             table: 'leaderboard',
@@ -1814,12 +1828,14 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 'sb_publishable_aAPRNc5g4lEkbu1xXFQeNQ_GNjWVxa7',
                 'Sb_publishable_aAPRNc5g4lEkbu1xXFQeNQ_GNjWVxa7'
             ],
-            activeKeyIdx: 0
+            activeKeyIdx: 0,
+            onlineTtlMs: 50000,        // Игрок считается онлайн, если пульс был <= 50 сек назад
+            heartbeatIntervalMs: 20000 // Отправка пульса онлайна каждые 20 сек
         };
 
         const LB_AVATARS = ['👑', '🎩', '💎', '🦁', '♠️', '🥂', '🐺', '⚜️'];
 
-        // Детерминированный 128-битный хэш для привязки 1 устройства к 1 месту в рейтинге
+        // Детерминированный 128-битный хэш для привязки 1 устройства к 1 месту в рейтинге и онлайне
         function hashString128(str) {
             let h1 = 0xdeadbeef, h2 = 0x41c6ce57, h3 = 0x9e3779b9, h4 = 0x85ebca6b;
             for (let i = 0; i < str.length; i++) {
@@ -1892,15 +1908,17 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             activeTab: 'slots',
             profile: {
                 playerId: DEVICE_PLAYER_ID,
-                nickname: 'Игрок #' + parseInt(DEVICE_PLAYER_ID.slice(4, 8), 16) % 9000 + 1000,
+                nickname: 'Игрок #' + ((parseInt(DEVICE_PLAYER_ID.slice(4, 8), 16) % 9000) + 1000),
                 avatar: '👑',
                 retiredIds: []
             },
             leaderboard: {
                 rows: [],
+                onlineCount: 1,
+                onlineIds: new Set([DEVICE_PLAYER_ID]),
                 loading: false,
                 syncTimer: null,
-                pollTimer: null,
+                heartbeatTimer: null,
                 lastSyncSignature: ''
             },
             vault: [
@@ -2022,7 +2040,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     state.balance = Math.round(parsed.balance);
                 }
                 if (parsed && parsed.profile && typeof parsed.profile === 'object') {
-                    // Если ранее на этом устройстве создавался случайный rm_ ID — запоминаем его для очистки дубля
                     if (typeof parsed.profile.playerId === 'string' && parsed.profile.playerId.startsWith('rm_')) {
                         state.profile.retiredIds.push(parsed.profile.playerId);
                     }
@@ -2073,51 +2090,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             saveProgress();
             updateMyLeaderboardSummary();
             scheduleLeaderboardSync();
-        }
-
-        function loadProgress() {
-            let raw = null;
-            try { raw = window.localStorage.getItem(STORAGE_KEY); } catch (e) {}
-            if (!raw) {
-                try { raw = window.sessionStorage.getItem(STORAGE_KEY); } catch (e) {}
-            }
-            if (!raw) return;
-            try {
-                const parsed = JSON.parse(raw);
-                if (parsed && typeof parsed.balance === 'number' && Number.isFinite(parsed.balance) && parsed.balance >= 0) {
-                    state.balance = Math.round(parsed.balance);
-                }
-                if (Array.isArray(parsed.vault)) {
-                    state.vault = parsed.vault;
-                } else if (Array.isArray(parsed.inventory)) {
-                    state.vault = parsed.inventory;
-                }
-                if (Array.isArray(parsed.history)) {
-                    state.history = parsed.history.slice(0, 35);
-                }
-                if (parsed.sportsSpeed && SPORTS_SPEED_MODES[parsed.sportsSpeed]) {
-                    state.sports.speedMode = parsed.sportsSpeed;
-                    state.sports.speed = SPORTS_SPEED_MODES[parsed.sportsSpeed].mult;
-                }
-                if (parsed.chessSpeed && CHESS_SPEED_MODES[parsed.chessSpeed]) {
-                    state.chess.speedMode = parsed.chessSpeed;
-                }
-                lastSavedJSON = raw;
-            } catch (e) {}
-        }
-
-        function updateBalanceUI(flash = false) {
-            const el = document.getElementById('balance-display');
-            if (el) {
-                el.textContent = formatRub(state.balance);
-                if (flash) {
-                    el.classList.add('text-emerald-300');
-                    setTimeout(() => el.classList.remove('text-emerald-300'), 420);
-                }
-            }
-            const badge = document.getElementById('vault-count-badge');
-            if (badge) badge.textContent = state.vault.length;
-            saveProgress();
         }
 
         // Авто-страховка: при сливе до 0–100 ₽ автоматически выдаётся +1 000 ₽
@@ -2503,7 +2475,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             if (state.cases.opening) return;
             const c = getActiveCase();
 
-            // Если предыдущий дроп не был забран — автоматически сохраняем его в Сейф
             if (state.cases.pendingDrop) {
                 addItemToVault(state.cases.pendingDrop);
                 state.cases.pendingDrop = null;
@@ -2535,7 +2506,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     tapeItems.push(rollCaseItem(c));
                 }
             }
-            // Лёгкая визуальная интрига рядом (не влияет на честный шанс выпадения)
             if (Math.random() < 0.35 && winItem.rarity !== 'mythic') {
                 tapeItems[winIndex + (Math.random() < 0.5 ? -1 : 1)] = c.items[c.items.length - 1];
             }
@@ -2545,8 +2515,8 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             track.innerHTML = tapeItems.map(buildTapeCardHtml).join('');
             track.style.transform = 'translateX(0px)';
 
-            const cardStep = 124; // 116px card + 8px gap
-            const padLeft = 12;   // px-3
+            const cardStep = 124;
+            const padLeft = 12;
             const vpW = viewport.clientWidth || 640;
             const jitter = (Math.random() - 0.5) * 66;
             const targetOffset = Math.max(0, padLeft + winIndex * cardStep + 58 - vpW / 2 + jitter);
@@ -2615,7 +2585,7 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
 
         function calcUpgraderChance(srcTotal, targetPrice) {
             if (!srcTotal || !targetPrice || targetPrice <= srcTotal * 1.15) return 0;
-            const raw = (srcTotal / targetPrice) * 94; // RTP 94%
+            const raw = (srcTotal / targetPrice) * 94;
             return Math.max(1.2, Math.min(75, Number(raw.toFixed(2))));
         }
 
@@ -2656,7 +2626,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.setTransform(upgCanvasCache.dpr, 0, 0, upgCanvasCache.dpr, 0, 0);
             ctx.clearRect(0, 0, size, size);
 
-            // Внешний золотой обод
             ctx.beginPath();
             ctx.arc(cx, cy, r + 10, 0, Math.PI * 2);
             ctx.fillStyle = '#11161d';
@@ -2665,14 +2634,12 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.lineWidth = 2.5;
             ctx.stroke();
 
-            // Базовая дорожка круга
             ctx.beginPath();
             ctx.arc(cx, cy, r, 0, Math.PI * 2);
             ctx.strokeStyle = '#212833';
             ctx.lineWidth = 18;
             ctx.stroke();
 
-            // Золотая полоса выигрыша (фиксируется на время вращения и после остановки)
             const chance = getActiveUpgraderChance();
             if (chance > 0) {
                 const startRad = (state.upgrader.zoneStartDeg - 90) * (Math.PI / 180);
@@ -2685,7 +2652,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ctx.lineCap = 'butt';
                 ctx.stroke();
 
-                // Внутренняя тонкая золотая кромка зоны
                 ctx.beginPath();
                 ctx.arc(cx, cy, r - 11, startRad, startRad + sweepRad);
                 ctx.strokeStyle = 'rgba(255, 244, 200, 0.75)';
@@ -2693,7 +2659,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ctx.stroke();
             }
 
-            // Деления циферблата
             for (let i = 0; i < 36; i++) {
                 const a = (i * 10 - 90) * (Math.PI / 180);
                 ctx.beginPath();
@@ -2704,7 +2669,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ctx.stroke();
             }
 
-            // Центральный медальон с процентом шанса
             ctx.beginPath();
             ctx.arc(cx, cy, r - 16, 0, Math.PI * 2);
             ctx.fillStyle = '#0d1218';
@@ -2723,7 +2687,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.font = '600 10px Inter, sans-serif';
             ctx.fillText('ШАНС АПГРЕЙДА', cx, cy + 16);
 
-            // Стрелка-указатель
             const ptrRad = (state.upgrader.pointerDeg - 90) * (Math.PI / 180);
             ctx.save();
             ctx.translate(cx, cy);
@@ -2756,7 +2719,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             }
             const finalTarget = u.spinning ? u.lockedTarget : u.targetItem;
 
-            // Превью ставки
             const srcPreview = document.getElementById('upg-src-preview');
             document.getElementById('upg-src-total').textContent = formatRub(srcTotal);
             if (srcItems.length === 0) {
@@ -2776,7 +2738,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 `;
             }
 
-            // Превью цели
             const tgtPreview = document.getElementById('upg-target-preview');
             const multBadge = document.getElementById('upg-mult-badge');
             document.getElementById('upg-target-price').textContent = finalTarget ? formatRub(finalTarget.price) : '0 ₽';
@@ -2797,7 +2758,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             const chance = getActiveUpgraderChance();
             document.getElementById('btn-upg-spin').disabled = u.spinning || !(srcTotal > 0 && finalTarget && chance > 0);
 
-            // Список скинов в Сейфе
             const vList = document.getElementById('upg-vault-list');
             document.getElementById('upg-vault-count').textContent = `${state.vault.length} шт.`;
             if (vList) {
@@ -2830,7 +2790,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 }
             }
 
-            // Список целей из каталога (строго дороже выбранной ставки)
             const tList = document.getElementById('upg-target-list');
             const query = (document.getElementById('upg-target-search')?.value || '').trim().toLowerCase();
             if (tList) {
@@ -2887,7 +2846,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 return;
             }
 
-            // Фиксируем параметры ставки и полосы выигрыша ДО удаления скинов из Сейфа
             u.spinning = true;
             u.lockedChance = chance;
             u.lastResultChance = chance;
@@ -2895,7 +2853,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             u.lockedSrcTotal = srcTotal;
             u.lockedTarget = { ...target };
 
-            // Сразу забираем поставленные скины со склада на стол (при проигрыше они сгорят)
             const burnedSet = new Set(u.selectedUids);
             state.vault = state.vault.filter(it => !burnedSet.has(it.uid));
             u.selectedUids = [];
@@ -2905,7 +2862,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
 
             document.getElementById('upg-status-text').textContent = 'Стрелка запущена...';
 
-            // Честный бросок шанса
             const isWin = (Math.random() * 100) < chance;
             const zoneSpan = (chance / 100) * 360;
             let landDeg;
@@ -3180,7 +3136,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
         // =========================================================================
         // 8. ЗАЛ 5: ЕВРОПЕЙСКАЯ РУЛЕТКА (КРАСНОЕ / ЧЁРНОЕ С ВРАЩАЮЩИМСЯ ШАРИКОМ)
         // =========================================================================
-        // Настоящая последовательность секторов Европейской рулетки (37 карманов)
         const ROULETTE_NUMBERS = [
             0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23,
             10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26
@@ -3198,14 +3153,12 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             const cy = size / 2;
             const R = size * 0.48;
 
-            // 1. Внешняя деревянная чаша красного дерева с латунными отражателями (дефлекторами)
             const bowl = document.createElement('canvas');
             bowl.width = size * dpr;
             bowl.height = size * dpr;
             const bctx = bowl.getContext('2d');
             bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-            // Внешний бортик из красного дерева
             const woodGrad = bctx.createRadialGradient(cx, cy, R * 0.72, cx, cy, R);
             woodGrad.addColorStop(0, '#3a1a0e');
             woodGrad.addColorStop(0.55, '#592916');
@@ -3216,14 +3169,12 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             bctx.fillStyle = woodGrad;
             bctx.fill();
 
-            // Внешний золотой обод
             bctx.beginPath();
             bctx.arc(cx, cy, R - 1.5, 0, Math.PI * 2);
             bctx.strokeStyle = '#d7b25a';
             bctx.lineWidth = 2.5;
             bctx.stroke();
 
-            // Дорожка для шарика (желоб)
             bctx.beginPath();
             bctx.arc(cx, cy, R * 0.89, 0, Math.PI * 2);
             bctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
@@ -3236,7 +3187,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             bctx.lineWidth = 1.5;
             bctx.stroke();
 
-            // 8 латунных ромбов-дефлекторов
             for (let i = 0; i < 8; i++) {
                 const a = (i * Math.PI) / 4;
                 bctx.save();
@@ -3256,7 +3206,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 bctx.restore();
             }
 
-            // 2. Вращающийся ротор с 37 пронумерованными карманами
             const rotor = document.createElement('canvas');
             rotor.width = size * dpr;
             rotor.height = size * dpr;
@@ -3274,7 +3223,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 const col = getRouletteColor(num);
                 const fill = col === 'green' ? '#137541' : col === 'red' ? '#a61b26' : '#14171e';
 
-                // Кольцо с номерами
                 rctx.beginPath();
                 rctx.moveTo(cx, cy);
                 rctx.arc(cx, cy, outerR, start, end);
@@ -3285,7 +3233,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 rctx.lineWidth = 0.9;
                 rctx.stroke();
 
-                // Углубление кармана для шарика
                 rctx.beginPath();
                 rctx.arc(cx, cy, pocketOuterR, start, end);
                 rctx.arc(cx, cy, pocketInnerR, end, start, true);
@@ -3296,7 +3243,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 rctx.lineWidth = 1;
                 rctx.stroke();
 
-                // Номер сектора
                 rctx.save();
                 rctx.translate(cx, cy);
                 rctx.rotate(start + arc / 2);
@@ -3310,7 +3256,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 rctx.restore();
             });
 
-            // Внутренний латунный конус и крестовина турели
             const coneGrad = rctx.createRadialGradient(cx - 6, cy - 6, 4, cx, cy, pocketInnerR);
             coneGrad.addColorStop(0, '#f3dc9a');
             coneGrad.addColorStop(0.32, '#a77e2c');
@@ -3324,7 +3269,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             rctx.lineWidth = 1.6;
             rctx.stroke();
 
-            // 4 рукояти турели
             for (let i = 0; i < 4; i++) {
                 const a = (i * Math.PI) / 2;
                 rctx.save();
@@ -3383,30 +3327,25 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.setTransform(rouletteRenderCache.dpr, 0, 0, rouletteRenderCache.dpr, 0, 0);
             ctx.clearRect(0, 0, size, size);
 
-            // 1. Статичная деревянная чаша
             ctx.drawImage(rouletteRenderCache.bowlImg, 0, 0, size, size);
 
-            // 2. Вращающееся колесо с карманами
             ctx.save();
             ctx.translate(cx, cy);
             ctx.rotate(state.roulette.wheelAngle);
             ctx.drawImage(rouletteRenderCache.rotorImg, -cx, -cy, size, size);
             ctx.restore();
 
-            // 3. Шарик из слоновой кости с тенью и бликом
             if (state.roulette.ballVisible) {
                 const br = R * state.roulette.ballRadiusNorm;
                 const bx = cx + Math.cos(state.roulette.ballAngle) * br;
                 const by = cy + Math.sin(state.roulette.ballAngle) * br;
                 const ballSize = Math.max(4.5, size * 0.019);
 
-                // Тень шарика
                 ctx.beginPath();
                 ctx.arc(bx + 2, by + 2.5, ballSize, 0, Math.PI * 2);
                 ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
                 ctx.fill();
 
-                // Объёмный шарик
                 const bGrad = ctx.createRadialGradient(bx - ballSize * 0.35, by - ballSize * 0.35, 1, bx, by, ballSize);
                 bGrad.addColorStop(0, '#ffffff');
                 bGrad.addColorStop(0.55, '#ede7d5');
@@ -3463,17 +3402,15 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             document.getElementById('rw-result-badge').textContent = 'Шарик запущен...';
             document.getElementById('rw-last-detail').innerHTML = `<span>Ставка: <b>${evalPreview.label}</b> (${formatRub(bet)})</span><span class="font-bold text-casino-goldLight">Колесо вращается...</span>`;
 
-            // Честный выбор 1 из 37 карманов
             const winIdx = Math.floor(Math.random() * ROULETTE_NUMBERS.length);
             const winNum = ROULETTE_NUMBERS[winIdx];
             const winColor = getRouletteColor(winNum);
             const sectorArc = (Math.PI * 2) / ROULETTE_NUMBERS.length;
 
-            // Настройка траектории колеса (по часовой) и шарика (против часовой с падением в точный карман)
             const wheelStart = state.roulette.wheelAngle;
             const wheelDelta = Math.PI * 2 * (2.6 + Math.random() * 0.9);
             const duration = 5200;
-            const dropFrac = 0.80; // момент попадания шарика в карман
+            const dropFrac = 0.80;
 
             const easeWheel = p => 1 - Math.pow(1 - p, 2.35);
             const easeBall  = u => 1 - Math.pow(1 - u, 2.15);
@@ -3481,7 +3418,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             const wheelAtDrop = wheelStart + wheelDelta * easeWheel(dropFrac);
             const exactPocketAtDrop = wheelAtDrop + (winIdx + 0.5) * sectorArc - Math.PI / 2;
 
-            // Приводим угол шарика так, чтобы он пролетел ~4.5–5.5 оборотов против часовой стрелки
             const ballStart = state.roulette.ballAngle;
             const normDiff = ((exactPocketAtDrop - ballStart) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
             const extraCCW = Math.PI * 2 * (5 + Math.floor(Math.random() * 2));
@@ -3501,10 +3437,8 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     state.roulette.ballAngle = ballStart + (ballTargetAtDrop - ballStart) * easeBall(u);
 
                     if (p < 0.50) {
-                        // Внешний жёлоб
                         state.roulette.ballRadiusNorm = 0.90;
                     } else {
-                        // Спиральное падение с отскоками от латунных дефлекторов
                         const d = (p - 0.50) / (dropFrac - 0.50);
                         const baseR = 0.90 - d * (0.90 - 0.56);
                         const bounce = Math.abs(Math.sin(d * Math.PI * 3)) * (1 - d) * 0.085;
@@ -3521,7 +3455,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                         SoundEngine.tick(p > 0.52 ? 'E5' : 'C5');
                     }
                 } else {
-                    // Шарик лёг в карман и вращается вместе с колесом с мелкой вибрацией
                     const s = (p - dropFrac) / (1 - dropFrac);
                     const rattle = Math.sin(s * Math.PI * 4) * (1 - s) * 0.025;
                     state.roulette.ballAngle = state.roulette.wheelAngle + (winIdx + 0.5) * sectorArc - Math.PI / 2 + rattle;
@@ -3581,7 +3514,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             fast:      { mult: 2.55, goalFreeze: 340, replaySpeed: 0.90, label: 'Быстро' }
         };
 
-        // Составы из реальных футболистов (30 клубов): [GK, DEF, MID1, MID2, FWD1, FWD2]
         const FOOTBALL_TEAMS = [
             {
                 name: 'Реал Мадрид', short: 'RMA', color: '#f8fafc', accent: '#d4af37', rating: 92,
@@ -3915,11 +3847,9 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             }
         ];
 
-        // Кэш статичного фона поля для стабильных 60 FPS
         const pitchRenderCache = { w: 0, h: 0, dpr: 1, ctx: null, bgCanvas: null };
 
         function pickWeightedScorer(team) {
-            // Индексы: 0=GK, 1=DEF(7%), 2=MID(14%), 3=MID(19%), 4=FWD(28%), 5=FWD(32%)
             const weights = [0, 7, 14, 19, 28, 32];
             let r = Math.random() * 100;
             for (let i = 1; i < team.players.length; i++) {
@@ -4177,7 +4107,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 callout: null,
                 gkDiveL: 0,
                 gkDiveR: 0,
-                // Кольцевой буфер для ТВ-повторов голов
                 replayBuffer: [],
                 replayActive: false,
                 replayFrames: [],
@@ -4222,7 +4151,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             const ctx = off.getContext('2d');
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-            // Полосатый газон с мягкой стадионной подсветкой
             const stripes = 12;
             const sw = w / stripes;
             for (let i = 0; i < stripes; i++) {
@@ -4230,7 +4158,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ctx.fillRect(i * sw, 0, sw + 1, h);
             }
 
-            // Лёгкий градиент прожекторов стадиона
             const light = ctx.createRadialGradient(w / 2, h / 2, h * 0.12, w / 2, h / 2, w * 0.62);
             light.addColorStop(0, 'rgba(255, 255, 230, 0.08)');
             light.addColorStop(1, 'rgba(0, 0, 0, 0.34)');
@@ -4245,7 +4172,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.lineWidth = 1.6;
             ctx.strokeRect(pad, pad, fw, fh);
 
-            // Центральная линия, круг и точка
             ctx.beginPath();
             ctx.moveTo(w / 2, pad);
             ctx.lineTo(w / 2, h - pad);
@@ -4260,7 +4186,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
             ctx.fill();
 
-            // Штрафные, вратарские, точки пенальти и дуги
             const boxW = fw * 0.155;
             const boxH = fh * 0.56;
             const sixW = fw * 0.055;
@@ -4272,13 +4197,11 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.strokeRect(w - pad - boxW, h / 2 - boxH / 2, boxW, boxH);
             ctx.strokeRect(w - pad - sixW, h / 2 - sixH / 2, sixW, sixH);
 
-            // Точки пенальти
             ctx.beginPath();
             ctx.arc(pad + penOffset, h / 2, 2.2, 0, Math.PI * 2);
             ctx.arc(w - pad - penOffset, h / 2, 2.2, 0, Math.PI * 2);
             ctx.fill();
 
-            // Дуги у штрафных
             ctx.beginPath();
             ctx.arc(pad + penOffset, h / 2, fh * 0.13, -0.66, 0.66);
             ctx.stroke();
@@ -4286,7 +4209,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.arc(w - pad - penOffset, h / 2, fh * 0.13, Math.PI - 0.66, Math.PI + 0.66);
             ctx.stroke();
 
-            // Угловые дуги
             const cr = 8;
             ctx.beginPath(); ctx.arc(pad, pad, cr, 0, Math.PI / 2); ctx.stroke();
             ctx.beginPath(); ctx.arc(w - pad, pad, cr, Math.PI / 2, Math.PI); ctx.stroke();
@@ -4330,7 +4252,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             const ctx = pitchRenderCache.ctx;
             ctx.setTransform(pitchRenderCache.dpr, 0, 0, pitchRenderCache.dpr, 0, 0);
 
-            // Мгновенная отрисовка кэшированного поля
             ctx.drawImage(pitchRenderCache.bgCanvas, 0, 0, w, h);
 
             const anim = state.sports.anim;
@@ -4340,7 +4261,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             const toX = nx => pad + nx * fw;
             const toY = ny => pad + ny * fh;
 
-            // Если идёт замедленный повтор — берём состояние из кадра повтора
             const isRep = anim.replayActive && anim.replayFrames.length > 0;
             const repIdx = isRep ? Math.min(anim.replayFrames.length - 1, Math.floor(anim.replayCursor)) : -1;
             const frame = isRep ? anim.replayFrames[repIdx] : null;
@@ -4351,7 +4271,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             const curCarrierSide = frame ? frame.carrierSide : anim.carrierSide;
             const curCarrierIdx = frame ? frame.carrierIdx : anim.carrierIdx;
 
-            // Анимированные ворота с сеткой (колышутся при голе)
             const goalH = fh * 0.24;
             const drawGoalNet = (isLeft, ripple) => {
                 const gx = isLeft ? pad - 10 : w - pad;
@@ -4385,7 +4304,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             drawGoalNet(true, netL);
             drawGoalNet(false, netR);
 
-            // Вспышка сейва вратаря и облачка газона
             if (!isRep && anim.saveFlash && anim.saveFlash.life > 0) {
                 const sx = toX(anim.saveFlash.x);
                 const sy = toY(anim.saveFlash.y);
@@ -4404,7 +4322,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 }
             }
 
-            // При повторе — золотая пунктирная траектория голевого удара
             if (isRep && anim.replayGoalTrail.length > 2) {
                 ctx.save();
                 ctx.beginPath();
@@ -4423,7 +4340,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ctx.restore();
             }
 
-            // Отрисовка игроков с номерами, направлением бега и подсветкой владеющего мячом
             let activeTag = null;
             const drawTeam = (players, team, side, frameCoords) => {
                 const txtColor = contrastTextColor(team.color);
@@ -4437,13 +4353,11 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     const px = toX(cxPos);
                     const py = toY(cyPos) + bob;
 
-                    // Тень игрока
                     ctx.beginPath();
                     ctx.ellipse(px, py + 6.5, 8.5, 4.2, 0, 0, Math.PI * 2);
                     ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
                     ctx.fill();
 
-                    // Маленький указатель направления движения (бутса/стрелка)
                     const fx = px + Math.cos(dir) * 10.5;
                     const fy = py + Math.sin(dir) * 10.5;
                     ctx.beginPath();
@@ -4451,7 +4365,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     ctx.fillStyle = idx === 0 ? '#facc15' : team.accent;
                     ctx.fill();
 
-                    // Кольцо активного игрока с мячом
                     if (isCarrier) {
                         ctx.beginPath();
                         ctx.arc(px, py, 14, 0, Math.PI * 2);
@@ -4461,7 +4374,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                         activeTag = { x: px, y: py - 16, name: p.info.short };
                     }
 
-                    // Форма игрока (двухцветная обводка + мягкий блик)
                     ctx.beginPath();
                     ctx.arc(px, py, 9.4, 0, Math.PI * 2);
                     ctx.fillStyle = idx === 0 ? '#111827' : team.color;
@@ -4470,7 +4382,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     ctx.strokeStyle = idx === 0 ? '#facc15' : team.accent;
                     ctx.stroke();
 
-                    // Игровой номер
                     ctx.fillStyle = idx === 0 ? '#facc15' : txtColor;
                     ctx.font = 'bold 8.5px Inter, sans-serif';
                     ctx.textAlign = 'center';
@@ -4481,7 +4392,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             drawTeam(anim.homePlayers, anim.match.home, 'home', frame ? frame.home : null);
             drawTeam(anim.awayPlayers, anim.match.away, 'away', frame ? frame.away : null);
 
-            // Шлейф мяча при ударе/пасе
             const trailArr = frame ? frame.trail : anim.ball.trail;
             if (trailArr && trailArr.length > 1) {
                 for (let i = 1; i < trailArr.length; i++) {
@@ -4497,7 +4407,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 }
             }
 
-            // Мяч с объёмной тенью, параболической высотой и вращающимися швами
             const bx = toX(ballState.x);
             const by = toY(ballState.y);
             const zLift = ballState.z * 20;
@@ -4533,7 +4442,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             }
             ctx.restore();
 
-            // Искры празднования гола у ворот
             if (!isRep) {
                 for (let i = anim.sparks.length - 1; i >= 0; i--) {
                     const sp = anim.sparks[i];
@@ -4544,7 +4452,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 }
             }
 
-            // Плашка события на поле (СЕЙВ! / УДАР!)
             if (!isRep && anim.callout && anim.callout.life > 0) {
                 const cx2 = toX(anim.callout.x);
                 const cy2 = toY(anim.callout.y) - (1 - anim.callout.life) * 18;
@@ -4567,7 +4474,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ctx.restore();
             }
 
-            // Плашка с фамилией реального футболиста, владеющего мячом
             if (activeTag && state.sports.isPlaying) {
                 ctx.font = 'bold 10px Inter, sans-serif';
                 const tw = ctx.measureText(activeTag.name).width + 12;
@@ -4586,7 +4492,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ctx.fillText(activeTag.name, tx, ty - 3);
             }
 
-            // Лёгкая кинематографическая виньетка во время ТВ-повтора гола
             if (isRep) {
                 ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
                 ctx.fillRect(0, 0, w, 12);
@@ -4608,7 +4513,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
         }
 
         function generateMatchScript(match) {
-            // Определяем исход по честным вероятностям матча
             const r = Math.random();
             let outcome = 'draw';
             if (r < match.pHome) outcome = 'home';
@@ -4774,7 +4678,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 const modeCfg = SPORTS_SPEED_MODES[sp.speedMode] || SPORTS_SPEED_MODES.medium;
                 const curSpeed = modeCfg.mult;
 
-                // Режим ТВ-повтора гола (Slow-Mo)
                 if (anim.replayActive) {
                     anim.replayCursor += dt * 60 * modeCfg.replaySpeed;
                     drawSportsPitch(false);
@@ -4785,7 +4688,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     return;
                 }
 
-                // Запуск отложенного повтора после краткого баннера "ГОЛ!"
                 if (anim.pendingReplayStartAt > 0 && now >= anim.pendingReplayStartAt) {
                     anim.pendingReplayStartAt = 0;
                     document.getElementById('sp-goal-overlay').classList.add('hidden');
@@ -4816,7 +4718,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     document.getElementById('sp-clock').textContent = `${dispMin}' LIVE`;
                 }
 
-                // Затухание эффектов сетки, сейвов, газона, плашек и искр
                 if (anim.netRippleL > 0) anim.netRippleL = Math.max(0, anim.netRippleL - dt * 1.4);
                 if (anim.netRippleR > 0) anim.netRippleR = Math.max(0, anim.netRippleR - dt * 1.4);
                 if (anim.gkDiveL !== 0) anim.gkDiveL *= Math.pow(0.08, dt);
@@ -4841,7 +4742,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     if (pk.life <= 0) anim.sparks.splice(i, 1);
                 }
 
-                // Скриптовые события матча (голы и опасные моменты с реальными игроками)
                 while (!isFrozen && eventIdx < script.events.length && anim.minute >= script.events[eventIdx].minute) {
                     const ev = script.events[eventIdx++];
                     if (ev.type === 'goal') {
@@ -4873,7 +4773,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                             anim.gkDiveL = goalY > 0.5 ? 0.09 : -0.09;
                         }
 
-                        // Искры у ворот
                         const gx = isHome ? 0.99 : 0.01;
                         const sparkColors = ['#f5dc93', '#ffffff', isHome ? match.home.color : match.away.color];
                         for (let s = 0; s < 22; s++) {
@@ -4900,7 +4799,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                         const overlay = document.getElementById('sp-goal-overlay');
                         SoundEngine.goal();
 
-                        // Даём мячу залететь в сетку (340 мс), затем показываем баннер ГОЛ и запускаем Slow-Mo повтор
                         const freezeMs = modeCfg.goalFreeze;
                         goalFreezeUntil = now + freezeMs + 320;
                         anim.pendingReplayStartAt = now + freezeMs + 320;
@@ -4928,7 +4826,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     }
                 }
 
-                // Реалистичная игра в пас и смена владения
                 passTimer -= dt * curSpeed;
                 if (passTimer <= 0 && !isFrozen) {
                     passTimer = 0.55 + Math.random() * 0.55;
@@ -4947,7 +4844,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     launchBall(anim, tx, ty, Math.max(0.20, dist * 1.15 / Math.max(0.6, curSpeed * 0.85)), dist > 0.24 ? 0.55 : 0.15);
                 }
 
-                // Полёт мяча по параболе или ведение мяча игроком
                 if (anim.ball.flightT < 1) {
                     anim.ball.flightT = Math.min(1, anim.ball.flightT + dt / anim.ball.flightDur);
                     const t = anim.ball.flightT;
@@ -4971,7 +4867,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 anim.ball.trail.push({ x: anim.ball.x, y: anim.ball.y, z: anim.ball.z });
                 if (anim.ball.trail.length > 10) anim.ball.trail.shift();
 
-                // Тактическое движение 6 на 6 с разворотом корпуса по вектору бега
                 const attackPushHome = anim.possession === 'home' ? 0.13 : -0.07;
                 const attackPushAway = anim.possession === 'away' ? -0.13 : 0.07;
                 const ballInfluenceX = (anim.ball.x - 0.5) * 0.34;
@@ -5006,7 +4901,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 moveSquad(anim.homePlayers, 'home', attackPushHome, anim.gkDiveL);
                 moveSquad(anim.awayPlayers, 'away', attackPushAway, anim.gkDiveR);
 
-                // Записываем кадр в буфер повторов
                 recordReplaySnapshot();
                 drawSportsPitch(false);
 
@@ -5077,7 +4971,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             { name: 'Даниил Дубов',          short: 'Дубов',          flag: '🇷🇺', elo: 2701 }
         ];
 
-        // 10 проверенных 100% легальных гроссмейстерских партий (победы Белых, победы Чёрных и Ничьи)
         const CURATED_CHESS_GAMES = [
             {
                 opening: 'Итальянская партия', result: 'white', finish: 'Мат на h8!', fullMoves: 22,
@@ -5243,7 +5136,7 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
         }
 
         function buildChessMatchObj(wPlayer, bPlayer, idxSuffix = 0) {
-            const eloDiff = (wPlayer.elo - bPlayer.elo) + 28; // лёгкий перевес белых
+            const eloDiff = (wPlayer.elo - bPlayer.elo) + 28;
             const expectedW = 1 / (1 + Math.pow(10, -eloDiff / 400));
             const pDraw = Math.max(0.24, Math.min(0.42, 0.36 - Math.abs(eloDiff) / 900));
             let pWhite = Math.max(0.14, (1 - pDraw) * expectedW);
@@ -5423,7 +5316,7 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 grid: createInitialChessGrid(),
                 lastFrom: null,
                 lastTo: null,
-                animPiece: null, // { piece, fromR, fromC, toR, toC, t }
+                animPiece: null,
                 whiteTime: 180,
                 blackTime: 180,
                 capturedByWhite: [],
@@ -5448,7 +5341,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     ctx.fillStyle = isLight ? '#e8dcc4' : '#7b5436';
                     ctx.fillRect(c * sq, r * sq, sq + 0.5, sq + 0.5);
 
-                    // Координаты на краях доски
                     ctx.font = `bold ${Math.max(8, Math.round(sq * 0.2))}px Inter, sans-serif`;
                     ctx.fillStyle = isLight ? '#7b5436' : '#e8dcc4';
                     if (c === 0) {
@@ -5474,7 +5366,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
 
-            // Мягкая тень под фигурой
             ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
             ctx.fillText(glyph, x + 1.5, y + 2.2);
 
@@ -5520,7 +5411,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.setTransform(chessCanvasCache.dpr, 0, 0, chessCanvasCache.dpr, 0, 0);
             ctx.drawImage(chessCanvasCache.bgCanvas, 0, 0, size, size);
 
-            // Подсветка последнего хода
             if (bs.lastFrom && bs.lastTo) {
                 ctx.fillStyle = 'rgba(231, 198, 86, 0.38)';
                 ctx.fillRect(bs.lastFrom[1] * sq, bs.lastFrom[0] * sq, sq, sq);
@@ -5528,7 +5418,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ctx.fillRect(bs.lastTo[1] * sq, bs.lastTo[0] * sq, sq, sq);
             }
 
-            // Отрисовка фигур на доске
             for (let r = 0; r < 8; r++) {
                 for (let c = 0; c < 8; c++) {
                     const p = bs.grid[r][c];
@@ -5538,7 +5427,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 }
             }
 
-            // Плавно скользящая фигура текущего хода
             if (bs.animPiece) {
                 const ap = bs.animPiece;
                 const e = 1 - Math.pow(1 - ap.t, 2.5);
@@ -5589,7 +5477,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             document.getElementById('btn-chess-start').disabled = true;
             document.getElementById('ch-active-bet-pill').textContent = `${marketLabels[ch.selectedMarket]} • ${formatRub(bet)} (x${odd.toFixed(2)})`;
 
-            // Честный выбор исхода по рейтингу ЭЛО и подбор соответствующей реальной партии
             const r = Math.random();
             let outcome = 'draw';
             if (r < match.pWhite) outcome = 'white';
@@ -5608,7 +5495,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             function playNextPly() {
                 if (!state.chess.isPlaying) return;
                 if (plyIdx >= game.moves.length) {
-                    // Партия завершена!
                     ch.isPlaying = false;
                     const resTitle = game.result === 'white'
                         ? `1–0 • Победа ${match.white.short}`
@@ -5657,7 +5543,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 const captured = bs.grid[toR][toC];
                 const isWhiteMove = plyIdx % 2 === 0;
 
-                // Выполняем ход на сетке (включая рокировку)
                 bs.grid[fromR][fromC] = null;
                 bs.grid[toR][toC] = piece;
                 if (piece === 'K' && fromR === 7 && fromC === 4 && toC === 6) {
@@ -5680,7 +5565,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 bs.lastFrom = [fromR, fromC];
                 bs.lastTo = [toR, toC];
 
-                // Имитация блиц-часов 3+2
                 const thinkSec = 1.5 + Math.random() * 5.2;
                 if (isWhiteMove) {
                     bs.whiteTime = Math.max(8, bs.whiteTime - thinkSec + 1.5);
@@ -5690,7 +5574,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     document.getElementById('ch-black-clock').textContent = formatChessClock(bs.blackTime);
                 }
 
-                // Нотация и комментатор
                 const moveNum = Math.floor(plyIdx / 2) + 1;
                 if (isWhiteMove) {
                     bs.sanLog.push(`${moveNum}. ${san}`);
@@ -5708,7 +5591,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 updateChessEvalBar(bs.grid, game.result, (plyIdx + 1) / game.moves.length);
                 SoundEngine.tick(san.includes('#') ? 'C6' : san.includes('+') ? 'G5' : captured ? 'E5' : 'C5');
 
-                // Плавная анимация скольжения фигуры
                 const spdCfg = CHESS_SPEED_MODES[ch.speedMode] || CHESS_SPEED_MODES.medium;
                 const slideStart = performance.now();
                 bs.animPiece = { piece, fromR, fromC, toR, toC, t: 0 };
@@ -5870,14 +5752,12 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             ctx.setTransform(wheelRenderCache.dpr, 0, 0, wheelRenderCache.dpr, 0, 0);
             ctx.clearRect(0, 0, size, size);
 
-            // Мгновенный поворот предрендеренного колеса
             ctx.save();
             ctx.translate(cx, cy);
             ctx.rotate(state.wheel.angle);
             ctx.drawImage(wheelRenderCache.wheelImg, -cx, -cy, size, size);
             ctx.restore();
 
-            // Центральная кнопка
             ctx.beginPath();
             ctx.arc(cx, cy, r * 0.22, 0, Math.PI * 2);
             ctx.fillStyle = '#12171e';
@@ -6029,7 +5909,7 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
         }
 
         // =========================================================================
-        // 12. ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК И ПРИВЯЗКА СОБЫТИЙ
+        // 12. ОНЛАЙН-СЧЁТЧИК, ТАБЛИЦА ЛИДЕРОВ (SUPABASE) И ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
         // =========================================================================
         function getVaultTotalValue() {
             return state.vault.reduce((s, it) => s + (Number(it.price) || 0), 0);
@@ -6037,6 +5917,34 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
 
         function getMyNetWorth() {
             return Math.max(0, Math.round(state.balance + getVaultTotalValue()));
+        }
+
+        function updateOnlineCounterUI() {
+            const count = Math.max(1, state.leaderboard.onlineCount || 1);
+            const hEl = document.getElementById('header-online-count');
+            const lEl = document.getElementById('lb-online-count');
+            if (hEl) hEl.textContent = String(count);
+            if (lEl) lEl.textContent = String(count);
+        }
+
+        function recomputeOnlinePresence(rows) {
+            const nowMs = Date.now();
+            const ttl = SUPABASE_CONFIG.onlineTtlMs;
+            const onlineIds = new Set([DEVICE_PLAYER_ID]);
+
+            if (Array.isArray(rows)) {
+                rows.forEach(r => {
+                    if (!r || !r.player_id || !r.updated_at) return;
+                    const ts = Date.parse(r.updated_at);
+                    if (Number.isFinite(ts) && (nowMs - ts) <= ttl) {
+                        onlineIds.add(r.player_id);
+                    }
+                });
+            }
+
+            state.leaderboard.onlineIds = onlineIds;
+            state.leaderboard.onlineCount = Math.max(1, onlineIds.size);
+            updateOnlineCounterUI();
         }
 
         function renderLeaderboardAvatarPicker() {
@@ -6116,7 +6024,6 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             const nick = (state.profile.nickname || 'Игрок').trim().slice(0, 22) || 'Игрок';
             const av = state.profile.avatar || '👑';
 
-            // Автоматически удаляем старые дубликаты rm_ с этого устройства, если они оставались ранее
             if (state.profile.retiredIds && state.profile.retiredIds.length > 0) {
                 const toClean = [...state.profile.retiredIds];
                 state.profile.retiredIds = [];
@@ -6154,6 +6061,25 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             return { ok: false, status: res.status, body: errBody };
         }
 
+        // Отправка сигнала ухода со страницы (keepalive), чтобы счётчик онлайна сразу уменьшался при закрытии вкладки
+        function sendOfflineBeacon() {
+            try {
+                const key = SUPABASE_CONFIG.keys[SUPABASE_CONFIG.activeKeyIdx];
+                const offlineIso = new Date(Date.now() - SUPABASE_CONFIG.onlineTtlMs * 3).toISOString();
+                fetch(`${SUPABASE_CONFIG.restUrl}/${SUPABASE_CONFIG.table}?player_id=eq.${encodeURIComponent(DEVICE_PLAYER_ID)}`, {
+                    method: 'PATCH',
+                    keepalive: true,
+                    headers: {
+                        apikey: key,
+                        Authorization: `Bearer ${key}`,
+                        'Content-Type': 'application/json',
+                        Prefer: 'return=minimal'
+                    },
+                    body: JSON.stringify({ updated_at: offlineIso })
+                }).catch(() => {});
+            } catch (e) {}
+        }
+
         async function syncAndFetchLeaderboard(forceUpsert = false) {
             if (state.leaderboard.loading) return;
             state.leaderboard.loading = true;
@@ -6184,6 +6110,7 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                         }
                     }
                     setLeaderboardStatus('⚠️ Нужна настройка таблицы', true);
+                    recomputeOnlinePresence([]);
                     renderLeaderboardTable();
                     return;
                 }
@@ -6191,10 +6118,12 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 const rows = await listRes.json();
                 if (sqlHelper) sqlHelper.classList.add('hidden');
                 state.leaderboard.rows = Array.isArray(rows) ? rows : [];
+                recomputeOnlinePresence(state.leaderboard.rows);
                 renderLeaderboardTable();
                 setLeaderboardStatus(`🟢 Онлайн • ${nowTimeStr().slice(0, 5)}`);
             } catch (e) {
                 setLeaderboardStatus('⚠️ Ошибка сети Supabase', true);
+                recomputeOnlinePresence([]);
                 renderLeaderboardTable();
             } finally {
                 state.leaderboard.loading = false;
@@ -6204,23 +6133,19 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
         function scheduleLeaderboardSync() {
             if (state.leaderboard.syncTimer) clearTimeout(state.leaderboard.syncTimer);
             state.leaderboard.syncTimer = setTimeout(() => {
-                upsertMyLeaderboardRecord(false).then(() => {
-                    if (state.activeTab === 'leaderboard') {
-                        syncAndFetchLeaderboard(false);
-                    }
-                }).catch(() => {});
-            }, 1300);
+                syncAndFetchLeaderboard(true).catch(() => {});
+            }, 1200);
         }
 
         function renderLeaderboardTable() {
             updateMyLeaderboardSummary();
+            updateOnlineCounterUI();
             const podiumEl = document.getElementById('lb-podium-grid');
             const tbody = document.getElementById('lb-table-body');
             const countEl = document.getElementById('lb-total-players');
             const rankPill = document.getElementById('lb-my-rank-pill');
             if (!podiumEl || !tbody) return;
 
-            // Если сервер вернул список — используем его; иначе показываем локальную карточку игрока
             let list = [...state.leaderboard.rows];
             const myId = state.profile.playerId;
             const myCash = Math.max(0, Math.round(state.balance));
@@ -6234,7 +6159,8 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 avatar: state.profile.avatar,
                 balance: myCash,
                 vault_value: myVault,
-                net_worth: myNet
+                net_worth: myNet,
+                updated_at: new Date().toISOString()
             };
 
             if (existingIdx >= 0) {
@@ -6249,7 +6175,8 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             if (rankPill) rankPill.textContent = myRank > 0 ? `Ваше место: #${myRank}` : 'Место: —';
             if (countEl) countEl.textContent = `Участников в рейтинге: ${list.length}`;
 
-            // Пьедестал Топ-3
+            const onlineSet = state.leaderboard.onlineIds;
+
             const medals = [
                 { icon: '🥇', title: '1 МЕСТО • ЧЕМПИОН', border: 'border-amber-300/75 bg-gradient-to-b from-[#2b2210] to-[#13171f]', badge: 'text-amber-300' },
                 { icon: '🥈', title: '2 МЕСТО • СЕРЕБРО', border: 'border-slate-300/45 bg-gradient-to-b from-[#202630] to-[#12161d]', badge: 'text-slate-200' },
@@ -6269,11 +6196,15 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                     `;
                 }
                 const isMe = row.player_id === myId;
+                const isOnline = isMe || onlineSet.has(row.player_id);
                 return `
                     <div class="rounded-2xl border ${m.border} p-4 flex flex-col justify-between gap-2.5 shadow-xl relative">
-                        <div class="flex items-center justify-between">
+                        <div class="flex items-center justify-between gap-1">
                             <span class="text-[10px] font-extrabold uppercase tracking-wider ${m.badge}">${m.icon} ${m.title}</span>
-                            ${isMe ? '<span class="px-2 py-0.5 rounded-md bg-casino-gold/25 border border-casino-gold text-[10px] font-extrabold text-casino-goldLight">ВЫ</span>' : ''}
+                            <div class="flex items-center gap-1">
+                                ${isOnline ? '<span class="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/45 text-[9px] font-bold text-emerald-300">● В сети</span>' : ''}
+                                ${isMe ? '<span class="px-2 py-0.5 rounded-md bg-casino-gold/25 border border-casino-gold text-[10px] font-extrabold text-casino-goldLight">ВЫ</span>' : ''}
+                            </div>
                         </div>
                         <div class="flex items-center gap-3">
                             <div class="w-11 h-11 rounded-xl bg-black/45 border border-casino-gold/35 flex items-center justify-center text-2xl shrink-0">
@@ -6292,18 +6223,22 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 `;
             }).join('');
 
-            // Таблица всех участников
             tbody.innerHTML = list.map((row, idx) => {
                 const rank = idx + 1;
                 const isMe = row.player_id === myId;
+                const isOnline = isMe || onlineSet.has(row.player_id);
                 const rankBadge = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
                 return `
                     <tr class="${isMe ? 'bg-casino-gold/15' : 'hover:bg-white/[0.02]'}">
                         <td class="py-2.5 pr-3 font-extrabold ${rank <= 3 ? 'text-base' : 'text-stone-400'} whitespace-nowrap">${rankBadge}</td>
                         <td class="py-2.5 pr-3">
                             <div class="flex items-center gap-2">
-                                <span class="text-base leading-none">${escapeHtml(row.avatar || '👑')}</span>
-                                <span class="font-bold text-casino-ivory truncate max-w-[150px] sm:max-w-[240px]">${escapeHtml(row.nickname || 'Игрок')}</span>
+                                <span class="relative text-base leading-none">
+                                    ${escapeHtml(row.avatar || '👑')}
+                                    ${isOnline ? '<span title="В сети" class="absolute -bottom-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-1 ring-[#10141a]"></span>' : ''}
+                                </span>
+                                <span class="font-bold text-casino-ivory truncate max-w-[140px] sm:max-w-[230px]">${escapeHtml(row.nickname || 'Игрок')}</span>
+                                ${isOnline ? '<span class="hidden md:inline px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[9px] font-bold text-emerald-300">в сети</span>' : ''}
                                 ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-casino-gold/25 border border-casino-gold/60 text-[10px] font-extrabold text-casino-goldLight">ВЫ</span>' : ''}
                             </div>
                         </td>
@@ -6323,19 +6258,17 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             document.querySelectorAll('.nav-tab').forEach(btn => {
                 btn.classList.toggle('active', btn.dataset.tab === tabName);
             });
-            // Перерисовываем канвасы после показа вкладки
             requestAnimationFrame(() => {
                 if (tabName === 'upgrader') drawUpgraderCanvas(true);
                 if (tabName === 'redwhite') drawRouletteCanvas(true);
                 if (tabName === 'wheel') drawWheel(true);
                 if (tabName === 'sports') drawSportsPitch(true);
                 if (tabName === 'chess') drawChessBoard(true);
-                if (tabName === 'leaderboard') syncAndFetchLeaderboard(false);
+                if (tabName === 'leaderboard') syncAndFetchLeaderboard(true);
             });
         }
 
         window.onload = function () {
-            // Загружаем сохранённый баланс, сейф, историю и настройки скорости
             loadProgress();
             updateBalanceUI(false);
             renderHistory();
@@ -6349,6 +6282,10 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
             });
             document.getElementById('btn-header-vault').addEventListener('click', () => switchTab('vault'));
             document.getElementById('btn-header-leaders').addEventListener('click', () => switchTab('leaderboard'));
+            document.getElementById('btn-header-online').addEventListener('click', () => {
+                switchTab('leaderboard');
+                SoundEngine.tick('E5');
+            });
 
             // Звук
             document.getElementById('btn-sound-toggle').addEventListener('click', (e) => {
@@ -6571,7 +6508,7 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 showToast(`Все предметы проданы на сумму +${formatRub(sum)}`, 'gold');
             });
 
-            // --- ТАБЛИЦА ЛИДЕРОВ (SUPABASE) ---
+            // --- ТАБЛИЦА ЛИДЕРОВ И ЖИВОЙ СЧЁТЧИК ОНЛАЙНА (SUPABASE) ---
             const nickInput = document.getElementById('lb-nickname-input');
             if (nickInput) nickInput.value = state.profile.nickname;
             renderLeaderboardAvatarPicker();
@@ -6617,15 +6554,20 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 ta.remove();
             });
 
-            // Первичная синхронизация с Supabase и фоновое обновление рейтинга каждые 15 сек
+            // Первичный вход в онлайн и регулярный пульс (heartbeat) каждые 20 сек
             syncAndFetchLeaderboard(true);
-            state.leaderboard.pollTimer = setInterval(() => {
-                if (state.activeTab === 'leaderboard' && !state.leaderboard.loading) {
-                    syncAndFetchLeaderboard(false);
+            state.leaderboard.heartbeatTimer = setInterval(() => {
+                if (!document.hidden && !state.leaderboard.loading) {
+                    syncAndFetchLeaderboard(true);
                 }
-            }, 15000);
+            }, SUPABASE_CONFIG.heartbeatIntervalMs);
 
-            // Адаптивная перерисовка канвасов при изменении размера окна
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) {
+                    syncAndFetchLeaderboard(true);
+                }
+            });
+
             window.addEventListener('resize', () => {
                 if (state.activeTab === 'upgrader') drawUpgraderCanvas(true);
                 if (state.activeTab === 'redwhite') drawRouletteCanvas(true);
@@ -6634,9 +6576,14 @@ create policy "Public delete leaderboard" on public.leaderboard for delete using
                 if (state.activeTab === 'chess') drawChessBoard(true);
             });
 
-            // Сохранение перед закрытием и проверка авто-страховки при входе
-            window.addEventListener('beforeunload', saveProgress);
-            window.addEventListener('pagehide', saveProgress);
+            window.addEventListener('beforeunload', () => {
+                saveProgress();
+                sendOfflineBeacon();
+            });
+            window.addEventListener('pagehide', () => {
+                saveProgress();
+                sendOfflineBeacon();
+            });
             if (state.balance <= 100) {
                 setTimeout(() => checkBailout(), 350);
             }
