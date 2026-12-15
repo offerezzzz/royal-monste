@@ -314,6 +314,12 @@
                     <span id="vault-count-badge" class="px-1.5 py-0.5 rounded-md bg-casino-gold/20 text-casino-goldLight font-bold text-[11px]">2</span>
                 </button>
 
+                <!-- Быстрый переход в Таблицу Лидеров -->
+                <button id="btn-header-leaders" type="button" class="btn-dark px-3 py-2 rounded-xl flex items-center gap-1.5 text-xs font-semibold">
+                    <span>🏆</span>
+                    <span class="hidden sm:inline">Лидеры</span>
+                </button>
+
                 <!-- Переключатель звука -->
                 <button id="btn-sound-toggle" type="button" title="Звук" class="btn-dark w-10 h-10 rounded-xl flex items-center justify-center text-base">
                     🔊
@@ -350,6 +356,9 @@
                 </button>
                 <button data-tab="vault" class="nav-tab shrink-0 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5">
                     <span>🔐</span><span>Сейф</span>
+                </button>
+                <button data-tab="leaderboard" class="nav-tab shrink-0 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5">
+                    <span>🏆</span><span>Топ игроков</span>
                 </button>
             </div>
         </nav>
@@ -1115,6 +1124,120 @@
         </section>
 
         <!-- ================================================================= -->
+        <!-- ЗАЛ 9: ТАБЛИЦА ЛИДЕРОВ (ОНЛАЙН-РЕЙТИНГ SUPABASE)                  -->
+        <!-- ================================================================= -->
+        <section id="tab-leaderboard" class="game-tab hidden space-y-4">
+            <!-- Шапка зала славы и карточка текущего игрока -->
+            <div class="felt-surface rounded-2xl p-4 sm:p-6 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-casino-gold/25">
+                    <div>
+                        <h2 class="font-serif font-bold text-xl sm:text-2xl text-casino-ivory">Зал Славы • Таблица Лидеров</h2>
+                        <p class="text-xs text-emerald-200/80">Рейтинг самых богатых игроков по общему капиталу (Баланс + Сейф)</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="lb-sync-status" class="px-3 py-1.5 rounded-xl bg-black/50 border border-casino-gold/35 text-xs font-semibold text-casino-goldLight">
+                            ⏳ Подключение...
+                        </span>
+                        <button id="btn-lb-refresh" type="button" class="btn-dark px-3.5 py-2 rounded-xl text-xs font-bold">
+                            🔄 Обновить
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Профиль текущего игрока -->
+                <div class="bg-black/50 rounded-2xl p-4 border border-casino-gold/35 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                    <div class="lg:col-span-6 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] uppercase tracking-wider text-stone-400 font-bold">Ваш профиль в рейтинге</span>
+                            <span id="lb-my-rank-pill" class="px-2.5 py-0.5 rounded-full bg-casino-gold/20 border border-casino-gold/45 text-xs font-extrabold text-casino-goldLight">Место: —</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <!-- Выбор значка -->
+                            <div id="lb-avatar-picker" class="flex items-center gap-1 bg-[#11161d] p-1 rounded-xl border border-casino-gold/25"></div>
+                            <input id="lb-nickname-input" type="text" maxlength="22" placeholder="Ваш никнейм..." class="flex-1 min-w-[140px] px-3 py-2 rounded-xl bg-[#11161d] border border-casino-gold/35 text-xs sm:text-sm font-bold text-casino-ivory focus:outline-none" />
+                            <button id="btn-lb-save-profile" type="button" class="btn-gold px-4 py-2 rounded-xl text-xs">
+                                Сохранить
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-6 grid grid-cols-3 gap-2 text-center">
+                        <div class="rounded-xl bg-[#11161d]/90 border border-white/10 p-2.5">
+                            <div class="text-[10px] uppercase tracking-wider text-stone-400">Баланс</div>
+                            <div id="lb-my-cash" class="text-xs sm:text-sm font-extrabold text-casino-ivory mt-0.5">5 000 ₽</div>
+                        </div>
+                        <div class="rounded-xl bg-[#11161d]/90 border border-white/10 p-2.5">
+                            <div class="text-[10px] uppercase tracking-wider text-stone-400">В Сейфе</div>
+                            <div id="lb-my-vault" class="text-xs sm:text-sm font-extrabold text-emerald-300 mt-0.5">0 ₽</div>
+                        </div>
+                        <div class="rounded-xl bg-[#1a150b]/95 border border-casino-gold/45 p-2.5">
+                            <div class="text-[10px] uppercase tracking-wider text-casino-goldLight">Капитал</div>
+                            <div id="lb-my-networth" class="text-xs sm:text-sm font-extrabold text-casino-goldLight mt-0.5">5 000 ₽</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Подсказка SQL (автоматически открывается, если таблица leaderboard ещё не создана в Supabase) -->
+            <div id="lb-sql-helper" class="hidden luxury-card rounded-2xl p-4 sm:p-5 border-amber-400/50 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h3 class="font-serif font-bold text-base text-casino-goldLight">Создайте таблицу leaderboard в Supabase (1 шаг)</h3>
+                        <p id="lb-sql-reason" class="text-xs text-stone-300 mt-0.5">Откройте Supabase → SQL Editor → New Query, вставьте этот код и нажмите Run.</p>
+                    </div>
+                    <button id="btn-lb-copy-sql" type="button" class="btn-gold px-4 py-2 rounded-xl text-xs">
+                        📋 Скопировать SQL
+                    </button>
+                </div>
+                <pre id="lb-sql-code" class="text-[11px] font-mono text-emerald-200 bg-[#0b0e12] border border-white/10 rounded-xl p-3 overflow-x-auto leading-relaxed">create table if not exists public.leaderboard (
+  player_id text primary key,
+  nickname text not null,
+  avatar text not null default '👑',
+  balance bigint not null default 0,
+  vault_value bigint not null default 0,
+  net_worth bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.leaderboard enable row level security;
+
+drop policy if exists "Public read leaderboard" on public.leaderboard;
+create policy "Public read leaderboard" on public.leaderboard for select using (true);
+
+drop policy if exists "Public insert leaderboard" on public.leaderboard;
+create policy "Public insert leaderboard" on public.leaderboard for insert with check (true);
+
+drop policy if exists "Public update leaderboard" on public.leaderboard;
+create policy "Public update leaderboard" on public.leaderboard for update using (true);</pre>
+            </div>
+
+            <!-- Пьедестал Топ-3 -->
+            <div id="lb-podium-grid" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+
+            <!-- Полная таблица лидеров -->
+            <div class="luxury-card rounded-2xl p-4 sm:p-5 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h3 class="font-serif font-bold text-base text-casino-goldLight">Рейтинг игроков (Топ-50)</h3>
+                    <span id="lb-total-players" class="text-xs text-stone-400">Участников: 0</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs sm:text-sm">
+                        <thead>
+                            <tr class="text-stone-400 border-b border-white/10 text-[11px] uppercase tracking-wider">
+                                <th class="py-2.5 pr-3 w-14">Место</th>
+                                <th class="py-2.5 pr-3">Игрок</th>
+                                <th class="py-2.5 pr-3 text-right hidden sm:table-cell">Баланс</th>
+                                <th class="py-2.5 pr-3 text-right hidden sm:table-cell">Сейф</th>
+                                <th class="py-2.5 text-right">Общий капитал</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lb-table-body" class="divide-y divide-white/5"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================================================================= -->
         <!-- ЖУРНАЛ СТАВОК                                                     -->
         <!-- ================================================================= -->
         <section class="luxury-card rounded-2xl p-4 sm:p-5">
@@ -1680,9 +1803,41 @@
         // =========================================================================
         const STORAGE_KEY = 'royal_monte_casino_save_v1';
 
+        // Подключение к Supabase Data API для онлайн-таблицы лидеров
+        const SUPABASE_CONFIG = {
+            restUrl: 'https://swisxbyernpcacasdjgh.supabase.co/rest/v1',
+            table: 'leaderboard',
+            keys: [
+                'sb_publishable_aAPRNc5g4lEkbu1xXFQeNQ_GNjWVxa7',
+                'Sb_publishable_aAPRNc5g4lEkbu1xXFQeNQ_GNjWVxa7'
+            ],
+            activeKeyIdx: 0
+        };
+
+        const LB_AVATARS = ['👑', '🎩', '💎', '🦁', '♠️', '🥂', '🐺', '⚜️'];
+
+        function generatePlayerId() {
+            if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+                return 'rm_' + crypto.randomUUID();
+            }
+            return 'rm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+        }
+
         const state = {
             balance: 5000,
             activeTab: 'slots',
+            profile: {
+                playerId: generatePlayerId(),
+                nickname: 'Игрок #' + Math.floor(1000 + Math.random() * 9000),
+                avatar: '👑'
+            },
+            leaderboard: {
+                rows: [],
+                loading: false,
+                syncTimer: null,
+                pollTimer: null,
+                lastSyncSignature: ''
+            },
             vault: [
                 { uid: 'start_1', name: 'Бутылка Бурбона', emoji: '🍾', price: 790, rarity: 'rare' },
                 { uid: 'start_2', name: 'Портфель Вегас',  emoji: '💼', price: 4125, rarity: 'epic' }
@@ -1769,6 +1924,7 @@
             try {
                 const payload = JSON.stringify({
                     balance: Math.max(0, Math.round(state.balance)),
+                    profile: state.profile,
                     vault: state.vault,
                     history: state.history.slice(0, 35),
                     sportsSpeed: state.sports.speedMode,
@@ -1784,6 +1940,64 @@
                     window.sessionStorage.setItem(STORAGE_KEY, payload);
                 } catch (e) {}
             } catch (e) {}
+        }
+
+        function loadProgress() {
+            let raw = null;
+            try { raw = window.localStorage.getItem(STORAGE_KEY); } catch (e) {}
+            if (!raw) {
+                try { raw = window.sessionStorage.getItem(STORAGE_KEY); } catch (e) {}
+            }
+            if (!raw) return;
+            try {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed.balance === 'number' && Number.isFinite(parsed.balance) && parsed.balance >= 0) {
+                    state.balance = Math.round(parsed.balance);
+                }
+                if (parsed && parsed.profile && typeof parsed.profile === 'object') {
+                    if (typeof parsed.profile.playerId === 'string' && parsed.profile.playerId.trim()) {
+                        state.profile.playerId = parsed.profile.playerId.trim();
+                    }
+                    if (typeof parsed.profile.nickname === 'string' && parsed.profile.nickname.trim()) {
+                        state.profile.nickname = parsed.profile.nickname.trim().slice(0, 22);
+                    }
+                    if (typeof parsed.profile.avatar === 'string' && LB_AVATARS.includes(parsed.profile.avatar)) {
+                        state.profile.avatar = parsed.profile.avatar;
+                    }
+                }
+                if (Array.isArray(parsed.vault)) {
+                    state.vault = parsed.vault;
+                } else if (Array.isArray(parsed.inventory)) {
+                    state.vault = parsed.inventory;
+                }
+                if (Array.isArray(parsed.history)) {
+                    state.history = parsed.history.slice(0, 35);
+                }
+                if (parsed.sportsSpeed && SPORTS_SPEED_MODES[parsed.sportsSpeed]) {
+                    state.sports.speedMode = parsed.sportsSpeed;
+                    state.sports.speed = SPORTS_SPEED_MODES[parsed.sportsSpeed].mult;
+                }
+                if (parsed.chessSpeed && CHESS_SPEED_MODES[parsed.chessSpeed]) {
+                    state.chess.speedMode = parsed.chessSpeed;
+                }
+                lastSavedJSON = raw;
+            } catch (e) {}
+        }
+
+        function updateBalanceUI(flash = false) {
+            const el = document.getElementById('balance-display');
+            if (el) {
+                el.textContent = formatRub(state.balance);
+                if (flash) {
+                    el.classList.add('text-emerald-300');
+                    setTimeout(() => el.classList.remove('text-emerald-300'), 420);
+                }
+            }
+            const badge = document.getElementById('vault-count-badge');
+            if (badge) badge.textContent = state.vault.length;
+            saveProgress();
+            updateMyLeaderboardSummary();
+            scheduleLeaderboardSync();
         }
 
         function loadProgress() {
@@ -5742,6 +5956,278 @@
         // =========================================================================
         // 12. ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК И ПРИВЯЗКА СОБЫТИЙ
         // =========================================================================
+        function getVaultTotalValue() {
+            return state.vault.reduce((s, it) => s + (Number(it.price) || 0), 0);
+        }
+
+        function getMyNetWorth() {
+            return Math.max(0, Math.round(state.balance + getVaultTotalValue()));
+        }
+
+        function renderLeaderboardAvatarPicker() {
+            const box = document.getElementById('lb-avatar-picker');
+            if (!box) return;
+            box.innerHTML = LB_AVATARS.map(av => {
+                const active = av === state.profile.avatar;
+                return `<button type="button" data-lb-av="${av}" class="w-7 h-7 rounded-lg flex items-center justify-center text-sm transition ${active ? 'bg-casino-gold/30 border border-casino-gold scale-105' : 'hover:bg-white/10 opacity-75 hover:opacity-100'}">${av}</button>`;
+            }).join('');
+
+            box.querySelectorAll('[data-lb-av]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.profile.avatar = btn.dataset.lbAv;
+                    saveProgress();
+                    renderLeaderboardAvatarPicker();
+                    syncAndFetchLeaderboard(true);
+                    SoundEngine.tick('D5');
+                });
+            });
+        }
+
+        function updateMyLeaderboardSummary() {
+            const cash = Math.max(0, Math.round(state.balance));
+            const vaultVal = Math.max(0, Math.round(getVaultTotalValue()));
+            const netWorth = cash + vaultVal;
+
+            const cashEl = document.getElementById('lb-my-cash');
+            const vaultEl = document.getElementById('lb-my-vault');
+            const netEl = document.getElementById('lb-my-networth');
+            if (cashEl) cashEl.textContent = formatRub(cash);
+            if (vaultEl) vaultEl.textContent = formatRub(vaultVal);
+            if (netEl) netEl.textContent = formatRub(netWorth);
+        }
+
+        async function supabaseFetchWithKeyFallback(path, options = {}) {
+            const makeHeaders = (key) => ({
+                apikey: key,
+                Authorization: `Bearer ${key}`,
+                'Content-Type': 'application/json',
+                ...(options.headers || {})
+            });
+
+            let idx = SUPABASE_CONFIG.activeKeyIdx;
+            let res = await fetch(`${SUPABASE_CONFIG.restUrl}/${path}`, {
+                ...options,
+                headers: makeHeaders(SUPABASE_CONFIG.keys[idx])
+            });
+
+            if ((res.status === 401 || res.status === 403) && SUPABASE_CONFIG.keys.length > 1) {
+                const altIdx = idx === 0 ? 1 : 0;
+                const retryRes = await fetch(`${SUPABASE_CONFIG.restUrl}/${path}`, {
+                    ...options,
+                    headers: makeHeaders(SUPABASE_CONFIG.keys[altIdx])
+                });
+                if (retryRes.ok || retryRes.status !== 401) {
+                    SUPABASE_CONFIG.activeKeyIdx = altIdx;
+                    res = retryRes;
+                }
+            }
+            return res;
+        }
+
+        function setLeaderboardStatus(text, isError = false) {
+            const el = document.getElementById('lb-sync-status');
+            if (!el) return;
+            el.textContent = text;
+            el.className = isError
+                ? 'px-3 py-1.5 rounded-xl bg-rose-950/70 border border-rose-500/50 text-xs font-semibold text-rose-200'
+                : 'px-3 py-1.5 rounded-xl bg-black/50 border border-casino-gold/35 text-xs font-semibold text-casino-goldLight';
+        }
+
+        async function upsertMyLeaderboardRecord(force = false) {
+            const cash = Math.max(0, Math.round(state.balance));
+            const vaultVal = Math.max(0, Math.round(getVaultTotalValue()));
+            const netWorth = cash + vaultVal;
+            const nick = (state.profile.nickname || 'Игрок').trim().slice(0, 22) || 'Игрок';
+            const av = state.profile.avatar || '👑';
+
+            const sig = `${state.profile.playerId}|${nick}|${av}|${cash}|${vaultVal}`;
+            if (!force && sig === state.leaderboard.lastSyncSignature) return { ok: true };
+
+            const payload = {
+                player_id: state.profile.playerId,
+                nickname: nick,
+                avatar: av,
+                balance: cash,
+                vault_value: vaultVal,
+                net_worth: netWorth,
+                updated_at: new Date().toISOString()
+            };
+
+            const res = await supabaseFetchWithKeyFallback(`${SUPABASE_CONFIG.table}?on_conflict=player_id`, {
+                method: 'POST',
+                headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+                body: JSON.stringify(payload)
+            });
+
+            if (res.ok) {
+                state.leaderboard.lastSyncSignature = sig;
+                return { ok: true };
+            }
+            const errBody = await res.text().catch(() => '');
+            return { ok: false, status: res.status, body: errBody };
+        }
+
+        async function syncAndFetchLeaderboard(forceUpsert = false) {
+            if (state.leaderboard.loading) return;
+            state.leaderboard.loading = true;
+            setLeaderboardStatus('⏳ Синхронизация...');
+
+            const sqlHelper = document.getElementById('lb-sql-helper');
+            const sqlReason = document.getElementById('lb-sql-reason');
+
+            try {
+                const upRes = await upsertMyLeaderboardRecord(forceUpsert);
+                const listRes = await supabaseFetchWithKeyFallback(`${SUPABASE_CONFIG.table}?select=*&order=net_worth.desc&limit=50`, {
+                    method: 'GET'
+                });
+
+                if (!listRes.ok) {
+                    const errText = await listRes.text().catch(() => '');
+                    const missingTable = listRes.status === 404 || errText.includes('PGRST205') || errText.includes('does not exist');
+                    const rlsDenied = listRes.status === 401 || listRes.status === 403 || upRes.status === 401 || upRes.status === 403;
+
+                    if (sqlHelper) {
+                        sqlHelper.classList.remove('hidden');
+                        if (sqlReason) {
+                            sqlReason.textContent = missingTable
+                                ? 'Таблица public.leaderboard ещё не создана в вашем проекте Supabase. Выполните этот SQL в SQL Editor:'
+                                : rlsDenied
+                                    ? 'Доступ ограничен политиками RLS в Supabase. Выполните этот SQL в SQL Editor, чтобы разрешить чтение и запись:'
+                                    : `Ошибка Supabase (${listRes.status}). Проверьте таблицу public.leaderboard с помощью этого SQL:`;
+                        }
+                    }
+                    setLeaderboardStatus('⚠️ Нужна настройка таблицы', true);
+                    renderLeaderboardTable();
+                    return;
+                }
+
+                const rows = await listRes.json();
+                if (sqlHelper) sqlHelper.classList.add('hidden');
+                state.leaderboard.rows = Array.isArray(rows) ? rows : [];
+                renderLeaderboardTable();
+                setLeaderboardStatus(`🟢 Онлайн • ${nowTimeStr().slice(0, 5)}`);
+            } catch (e) {
+                setLeaderboardStatus('⚠️ Ошибка сети Supabase', true);
+                renderLeaderboardTable();
+            } finally {
+                state.leaderboard.loading = false;
+            }
+        }
+
+        function scheduleLeaderboardSync() {
+            if (state.leaderboard.syncTimer) clearTimeout(state.leaderboard.syncTimer);
+            state.leaderboard.syncTimer = setTimeout(() => {
+                upsertMyLeaderboardRecord(false).then(() => {
+                    if (state.activeTab === 'leaderboard') {
+                        syncAndFetchLeaderboard(false);
+                    }
+                }).catch(() => {});
+            }, 1300);
+        }
+
+        function renderLeaderboardTable() {
+            updateMyLeaderboardSummary();
+            const podiumEl = document.getElementById('lb-podium-grid');
+            const tbody = document.getElementById('lb-table-body');
+            const countEl = document.getElementById('lb-total-players');
+            const rankPill = document.getElementById('lb-my-rank-pill');
+            if (!podiumEl || !tbody) return;
+
+            // Если сервер вернул список — используем его; иначе показываем локальную карточку игрока
+            let list = [...state.leaderboard.rows];
+            const myId = state.profile.playerId;
+            const myCash = Math.max(0, Math.round(state.balance));
+            const myVault = Math.max(0, Math.round(getVaultTotalValue()));
+            const myNet = myCash + myVault;
+
+            const existingIdx = list.findIndex(r => r.player_id === myId);
+            const myLocalEntry = {
+                player_id: myId,
+                nickname: state.profile.nickname,
+                avatar: state.profile.avatar,
+                balance: myCash,
+                vault_value: myVault,
+                net_worth: myNet
+            };
+
+            if (existingIdx >= 0) {
+                list[existingIdx] = { ...list[existingIdx], ...myLocalEntry };
+            } else {
+                list.push(myLocalEntry);
+            }
+
+            list.sort((a, b) => (Number(b.net_worth) || 0) - (Number(a.net_worth) || 0));
+
+            const myRank = list.findIndex(r => r.player_id === myId) + 1;
+            if (rankPill) rankPill.textContent = myRank > 0 ? `Ваше место: #${myRank}` : 'Место: —';
+            if (countEl) countEl.textContent = `Участников в рейтинге: ${list.length}`;
+
+            // Пьедестал Топ-3
+            const medals = [
+                { icon: '🥇', title: '1 МЕСТО • ЧЕМПИОН', border: 'border-amber-300/75 bg-gradient-to-b from-[#2b2210] to-[#13171f]', badge: 'text-amber-300' },
+                { icon: '🥈', title: '2 МЕСТО • СЕРЕБРО', border: 'border-slate-300/45 bg-gradient-to-b from-[#202630] to-[#12161d]', badge: 'text-slate-200' },
+                { icon: '🥉', title: '3 МЕСТО • БРОНЗА',  border: 'border-amber-700/55 bg-gradient-to-b from-[#241a13] to-[#12161d]', badge: 'text-amber-500' }
+            ];
+
+            podiumEl.innerHTML = [0, 1, 2].map(idx => {
+                const row = list[idx];
+                const m = medals[idx];
+                if (!row) {
+                    return `
+                        <div class="rounded-2xl border border-white/10 bg-[#12161d] p-4 text-center flex flex-col items-center justify-center min-h-[138px] opacity-60">
+                            <div class="text-2xl">${m.icon}</div>
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-stone-400 mt-1">${m.title}</div>
+                            <div class="text-xs text-stone-500 mt-2">Место свободно</div>
+                        </div>
+                    `;
+                }
+                const isMe = row.player_id === myId;
+                return `
+                    <div class="rounded-2xl border ${m.border} p-4 flex flex-col justify-between gap-2.5 shadow-xl relative">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[10px] font-extrabold uppercase tracking-wider ${m.badge}">${m.icon} ${m.title}</span>
+                            ${isMe ? '<span class="px-2 py-0.5 rounded-md bg-casino-gold/25 border border-casino-gold text-[10px] font-extrabold text-casino-goldLight">ВЫ</span>' : ''}
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <div class="w-11 h-11 rounded-xl bg-black/45 border border-casino-gold/35 flex items-center justify-center text-2xl shrink-0">
+                                ${escapeHtml(row.avatar || '👑')}
+                            </div>
+                            <div class="min-w-0">
+                                <div class="font-bold text-sm sm:text-base text-casino-ivory truncate">${escapeHtml(row.nickname || 'Игрок')}</div>
+                                <div class="text-base sm:text-lg font-extrabold text-casino-goldLight">${formatRub(row.net_worth)}</div>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between text-[11px] text-stone-400 pt-2 border-t border-white/10">
+                            <span>Наличные: <b class="text-stone-200">${formatRub(row.balance)}</b></span>
+                            <span>Сейф: <b class="text-emerald-300">${formatRub(row.vault_value)}</b></span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            // Таблица всех участников
+            tbody.innerHTML = list.map((row, idx) => {
+                const rank = idx + 1;
+                const isMe = row.player_id === myId;
+                const rankBadge = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+                return `
+                    <tr class="${isMe ? 'bg-casino-gold/15' : 'hover:bg-white/[0.02]'}">
+                        <td class="py-2.5 pr-3 font-extrabold ${rank <= 3 ? 'text-base' : 'text-stone-400'} whitespace-nowrap">${rankBadge}</td>
+                        <td class="py-2.5 pr-3">
+                            <div class="flex items-center gap-2">
+                                <span class="text-base leading-none">${escapeHtml(row.avatar || '👑')}</span>
+                                <span class="font-bold text-casino-ivory truncate max-w-[150px] sm:max-w-[240px]">${escapeHtml(row.nickname || 'Игрок')}</span>
+                                ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-casino-gold/25 border border-casino-gold/60 text-[10px] font-extrabold text-casino-goldLight">ВЫ</span>' : ''}
+                            </div>
+                        </td>
+                        <td class="py-2.5 pr-3 text-right text-stone-300 hidden sm:table-cell whitespace-nowrap">${formatRub(row.balance)}</td>
+                        <td class="py-2.5 pr-3 text-right text-emerald-300/90 hidden sm:table-cell whitespace-nowrap">${formatRub(row.vault_value)}</td>
+                        <td class="py-2.5 text-right font-extrabold text-casino-goldLight whitespace-nowrap">${formatRub(row.net_worth)}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
         function switchTab(tabName) {
             state.activeTab = tabName;
             document.querySelectorAll('.game-tab').forEach(sec => {
@@ -5757,6 +6243,7 @@
                 if (tabName === 'wheel') drawWheel(true);
                 if (tabName === 'sports') drawSportsPitch(true);
                 if (tabName === 'chess') drawChessBoard(true);
+                if (tabName === 'leaderboard') syncAndFetchLeaderboard(false);
             });
         }
 
@@ -5774,6 +6261,7 @@
                 });
             });
             document.getElementById('btn-header-vault').addEventListener('click', () => switchTab('vault'));
+            document.getElementById('btn-header-leaders').addEventListener('click', () => switchTab('leaderboard'));
 
             // Звук
             document.getElementById('btn-sound-toggle').addEventListener('click', (e) => {
@@ -5995,6 +6483,60 @@
                 SoundEngine.win(false);
                 showToast(`Все предметы проданы на сумму +${formatRub(sum)}`, 'gold');
             });
+
+            // --- ТАБЛИЦА ЛИДЕРОВ (SUPABASE) ---
+            const nickInput = document.getElementById('lb-nickname-input');
+            if (nickInput) nickInput.value = state.profile.nickname;
+            renderLeaderboardAvatarPicker();
+            renderLeaderboardTable();
+
+            const saveProfileHandler = () => {
+                const rawNick = (nickInput?.value || '').trim().slice(0, 22);
+                if (!rawNick) {
+                    showToast('Введите никнейм для таблицы лидеров', 'info');
+                    return;
+                }
+                state.profile.nickname = rawNick;
+                saveProgress();
+                syncAndFetchLeaderboard(true);
+                SoundEngine.win(false);
+                showToast(`Профиль обновлён: ${state.profile.avatar} ${state.profile.nickname}`, 'gold');
+            };
+
+            document.getElementById('btn-lb-save-profile').addEventListener('click', saveProfileHandler);
+            if (nickInput) {
+                nickInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') saveProfileHandler();
+                });
+            }
+            document.getElementById('btn-lb-refresh').addEventListener('click', () => {
+                syncAndFetchLeaderboard(true);
+                SoundEngine.tick('E5');
+            });
+            document.getElementById('btn-lb-copy-sql').addEventListener('click', () => {
+                const sqlText = document.getElementById('lb-sql-code')?.textContent || '';
+                const ta = document.createElement('textarea');
+                ta.value = sqlText;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try {
+                    document.execCommand('copy');
+                    showToast('SQL-скрипт скопирован! Вставьте его в Supabase SQL Editor', 'gold');
+                } catch (e) {
+                    showToast('Выделите и скопируйте SQL из блока выше', 'info');
+                }
+                ta.remove();
+            });
+
+            // Первичная синхронизация с Supabase и фоновое обновление рейтинга каждые 15 сек
+            syncAndFetchLeaderboard(true);
+            state.leaderboard.pollTimer = setInterval(() => {
+                if (state.activeTab === 'leaderboard' && !state.leaderboard.loading) {
+                    syncAndFetchLeaderboard(false);
+                }
+            }, 15000);
 
             // Адаптивная перерисовка канвасов при изменении размера окна
             window.addEventListener('resize', () => {
